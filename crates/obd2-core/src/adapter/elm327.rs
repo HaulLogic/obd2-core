@@ -659,12 +659,32 @@ impl Adapter for Elm327Adapter {
         }
     }
 
+    async fn routed_dtc_request(
+        &mut self,
+        req: &RoutedRequest,
+    ) -> Result<(Vec<u8>, Option<Obd2Error>), Obd2Error> {
+        self.apply_target(&req.target).await?;
+        let cmd = format_command(req.service_id, &req.data);
+        let response = self.send_command(&cmd).await?;
+        elm_codec::standard_dtc_replies(
+            &response,
+            self.protocol_family(),
+            req.service_id,
+            &cmd,
+            Self::check_response_error,
+        )
+    }
+
     async fn routed_request(&mut self, req: &RoutedRequest) -> Result<Vec<u8>, Obd2Error> {
         // Keep ECU boundaries until the bus-specific record count is checked.
         // The low-level request() API still exposes the original data bytes.
         let standard = matches!(req.service_id, 0x03 | 0x07 | 0x0A) && req.data.is_empty();
         let class2 = req.service_id == 0x19 && self.protocol_family() == BusFamily::J1850;
-        if standard || class2 {
+        if standard {
+            let (data, issue) = self.routed_dtc_request(req).await?;
+            return issue.map_or(Ok(data), Err);
+        }
+        if class2 {
             self.apply_target(&req.target).await?;
             let cmd = format_command(req.service_id, &req.data);
             let response = self.send_command(&cmd).await?;
@@ -678,19 +698,12 @@ impl Adapter for Elm327Adapter {
             )?;
             let mut data = Vec::new();
             for reply in replies {
-                if standard {
-                    data.extend_from_slice(crate::protocol::dtc::response_pairs(
-                        &reply,
-                        family == BusFamily::Can,
-                    )?);
-                } else {
-                    if reply.len() % 3 != 0 {
-                        return Err(Obd2Error::ParseError(
-                            "vehicle returned a partial Class 2 DTC".into(),
-                        ));
-                    }
-                    data.extend(reply);
+                if reply.len() % 3 != 0 {
+                    return Err(Obd2Error::ParseError(
+                        "vehicle returned a partial Class 2 DTC".into(),
+                    ));
                 }
+                data.extend(reply);
             }
             return Ok(data);
         }

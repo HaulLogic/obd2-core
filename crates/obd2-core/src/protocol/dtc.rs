@@ -17,6 +17,14 @@ pub struct StandardDtc {
     pub raw: [u8; 2],
 }
 
+/// Records from responding ECUs. An issue means coverage is incomplete,
+/// even when the responding ECUs returned zero codes.
+#[derive(Debug)]
+pub struct StandardDtcRead {
+    pub records: Vec<StandardDtc>,
+    pub issue: Option<Obd2Error>,
+}
+
 impl DtcStatus {
     pub fn for_service(service: u8) -> Result<Self, Obd2Error> {
         match service {

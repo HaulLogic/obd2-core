@@ -85,6 +85,11 @@ pub fn decode_elm_response_payloads_for_command(
 
         if let Some(prefix) = &expected_prefix {
             if decoded.starts_with(prefix) {
+                if matches!(prefix.as_slice(), [0x43 | 0x47 | 0x4A]) && decoded.len() == 1 {
+                    return Err(Obd2Error::ParseError(
+                        "DTC response is missing its data".into(),
+                    ));
+                }
                 if matched_expected && !current.is_empty() {
                     payloads.push(std::mem::take(&mut current));
                 }
@@ -119,6 +124,69 @@ pub fn decode_elm_response_payloads_for_command(
     }
 
     Ok(payloads)
+}
+
+/// With headers off each unnumbered DTC line is a separate ECU reply.
+/// A failed responder must never discard another ECU's valid records.
+pub(super) fn standard_dtc_replies(
+    response: &str,
+    family: BusFamily,
+    service: u8,
+    command: &str,
+    status_error: impl Fn(&str) -> Result<(), Obd2Error>,
+) -> Result<(Vec<u8>, Option<Obd2Error>), Obd2Error> {
+    let prefix = [service.wrapping_add(0x40)];
+    let mut lines = response
+        .split(['\r', '\n'])
+        .map(|line| line.trim().trim_end_matches('>').trim())
+        .filter(|line| {
+            !line.is_empty() && *line != "SEARCHING..." && !line_matches_command_echo(line, command)
+        })
+        .peekable();
+    let mut data = Vec::new();
+    let mut answered = false;
+    let mut issue = None;
+    while let Some(line) = lines.next() {
+        let reply = (|| {
+            let bytes = if family == BusFamily::Can
+                && line.len() == 3
+                && line.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                let len = usize::from_str_radix(line, 16)
+                    .map_err(|_| Obd2Error::ParseError("invalid CAN length".into()))?;
+                let mut frames =
+                    std::iter::from_fn(|| lines.next_if(|s| s.as_bytes().get(1) == Some(&b':')));
+                numbered_can_reply(len, &mut frames)?
+            } else {
+                let decoded = decode_line(line, family, 1, Some(&prefix));
+                if !decoded
+                    .as_ref()
+                    .is_ok_and(|bytes| bytes.starts_with(&prefix))
+                {
+                    status_error(line)?;
+                }
+                decoded?
+            };
+            let payload = bytes.strip_prefix(&prefix).ok_or_else(|| {
+                Obd2Error::ParseError(format!("unexpected vehicle reply to service {service:02X}"))
+            })?;
+            data.extend_from_slice(crate::protocol::dtc::response_pairs(
+                payload,
+                family == BusFamily::Can,
+            )?);
+            Ok::<_, Obd2Error>(())
+        })();
+        match reply {
+            Ok(()) => answered = true,
+            Err(err) => {
+                issue.get_or_insert(err);
+            }
+        }
+    }
+    if !answered {
+        return Err(issue.unwrap_or(Obd2Error::NoData));
+    }
+    Ok((data, issue))
 }
 
 fn numbered_can_reply<'a>(

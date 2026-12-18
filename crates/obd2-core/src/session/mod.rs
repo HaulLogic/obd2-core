@@ -329,6 +329,16 @@ impl<A: Adapter> Session<A> {
         service: u8,
         target: Target,
     ) -> Result<Vec<crate::protocol::dtc::StandardDtc>, Obd2Error> {
+        let read = self.scan_standard_dtcs(service, target).await?;
+        read.issue.map_or(Ok(read.records), Err)
+    }
+
+    /// Read all responders without treating partial coverage as a complete scan.
+    pub async fn scan_standard_dtcs(
+        &mut self,
+        service: u8,
+        target: Target,
+    ) -> Result<crate::protocol::dtc::StandardDtcRead, Obd2Error> {
         let status = DtcStatus::for_service(service)?;
         self.ensure_initialized().await?;
         let req = ServiceRequest {
@@ -336,7 +346,14 @@ impl<A: Adapter> Session<A> {
             data: Vec::new(),
             target,
         };
-        let data = self.send_request(&req).await?;
+        if self.request_in_flight {
+            return Err(Obd2Error::AdapterBusy);
+        }
+        let routed = self.resolve_request(&req)?;
+        let busy = BusyGuard::enter(&mut self.request_in_flight);
+        let reply = self.adapter.routed_dtc_request(&routed).await;
+        drop(busy);
+        let (data, issue) = self.finish_exchange(&routed, reply)?;
         let module = match &req.target {
             Target::Broadcast => None,
             Target::Module(name) => Some(name.as_str()),
@@ -345,7 +362,7 @@ impl<A: Adapter> Session<A> {
         for record in &mut records {
             diagnostics::enrich_dtcs(std::slice::from_mut(&mut record.dtc), self.spec());
         }
-        Ok(records)
+        Ok(crate::protocol::dtc::StandardDtcRead { records, issue })
     }
 
     async fn read_dtc_codes(&mut self, service: u8, target: Target) -> Result<Vec<Dtc>, Obd2Error> {
@@ -1222,6 +1239,14 @@ impl<A: Adapter> Session<A> {
         let busy = BusyGuard::enter(&mut self.request_in_flight);
         let result = self.adapter.routed_request(routed).await;
         drop(busy);
+        self.finish_exchange(routed, result)
+    }
+
+    fn finish_exchange<T>(
+        &mut self,
+        routed: &RoutedRequest,
+        result: Result<T, Obd2Error>,
+    ) -> Result<T, Obd2Error> {
         let events = self.adapter.drain_events();
         if result.is_ok() && matches!(routed.target, PhysicalTarget::Addressed(_)) {
             self.record_visible_target(&routed.target);

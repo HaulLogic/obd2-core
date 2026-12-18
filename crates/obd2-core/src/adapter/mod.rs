@@ -141,6 +141,15 @@ pub trait Adapter: Send {
         .await
     }
 
+    /// Normalized DTC pairs and any failure from an additional responder.
+    /// Adapters that return a single reply need no separate implementation.
+    async fn routed_dtc_request(
+        &mut self,
+        req: &RoutedRequest,
+    ) -> Result<(Vec<u8>, Option<Obd2Error>), Obd2Error> {
+        self.routed_request(req).await.map(|data| (data, None))
+    }
+
     /// Query which standard PIDs are supported (Mode 01 PID 00/20/40/60 bitmaps).
     async fn supported_pids(&mut self) -> Result<HashSet<Pid>, Obd2Error>;
 
