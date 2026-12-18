@@ -9,12 +9,15 @@ const GENERIC_OBD2_YAML: &str = include_str!("generic_obd2_fallback.yaml");
 const FORD_PSTRK67_YAML: &str = include_str!("ford_powerstroke_67.yaml");
 const RAM_CUMMINS67_YAML: &str = include_str!("ram_cummins_67.yaml");
 
+const MINI_R53_YAML: &str = include_str!("mini_cooper_s_r53_2006.yaml");
+
 const EMBEDDED: &[&str] = &[
     DURAMAX_LLY_YAML,
     DURAMAX_LBZ_YAML,
     GENERIC_OBD2_YAML,
     FORD_PSTRK67_YAML,
     RAM_CUMMINS67_YAML,
+    MINI_R53_YAML,
 ];
 
 /// Load all embedded vehicle specs.

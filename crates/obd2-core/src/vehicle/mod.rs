@@ -126,6 +126,7 @@ pub struct SpecIdentity {
 #[derive(Debug, Clone, Deserialize)]
 pub struct VinMatcher {
     pub vin_8th_digit: Option<Vec<char>>,
+    /// WMI, optionally extended through the vehicle descriptor (positions 4–8).
     #[serde(default)]
     pub wmi_prefixes: Vec<String>,
     pub year_range: Option<(u16, u16)>,
@@ -134,24 +135,21 @@ pub struct VinMatcher {
 impl VinMatcher {
     /// Check if this matcher matches a given VIN.
     pub fn matches(&self, vin: &str) -> bool {
-        if !vin.is_ascii() || vin.len() < 17 {
+        if !vin.is_ascii() || vin.len() != 17 {
             return false;
         }
-        let chars: Vec<char> = vin.chars().collect();
-
-        // Check WMI prefix (first 3 chars)
-        let wmi: String = chars[..3].iter().collect();
+        // Manufacturers may use the eighth digit for restraints instead of
+        // engine type. Allow the spec to constrain the model as well as WMI.
         let wmi_ok = self.wmi_prefixes.is_empty()
-            || self
-                .wmi_prefixes
-                .iter()
-                .any(|p| wmi.eq_ignore_ascii_case(p));
+            || self.wmi_prefixes.iter().any(|prefix| {
+                (3..=8).contains(&prefix.len()) && vin[..prefix.len()].eq_ignore_ascii_case(prefix)
+            });
 
         // Check 8th digit (engine code)
         let digit_ok = self
             .vin_8th_digit
             .as_ref()
-            .map(|digits| digits.contains(&chars[7]))
+            .map(|digits| digits.contains(&char::from(vin.as_bytes()[7])))
             .unwrap_or(true);
 
         // Check year range (decode from 10th char)

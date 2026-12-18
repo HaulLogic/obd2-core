@@ -222,7 +222,9 @@ impl Transport for WifiTransport {
 
 ## Vehicle Specs
 
-Vehicle-specific data (enhanced PIDs, DTC descriptions, thresholds, diagnostic rules, known issues) lives in YAML spec files. The library ships with an embedded Duramax LLY spec and supports runtime loading.
+Vehicle-specific data (enhanced PIDs, DTC descriptions, thresholds, diagnostic rules, known issues) lives in YAML spec files. The library ships with embedded vehicle definitions and supports runtime loading.
+
+The 2006 MINI Cooper S (R53) definition recognizes the US `WMWRE335` descriptor and model year code `6`. It supplies W11B16 engine data, upper RPM and coolant alerts, and standard OBD-II polling groups. The adapter detects the protocol. Gearbox and proprietary module capabilities are unspecified. See the [2006 MINI VIN guide](https://www.aipso.com/LinkClick.aspx?fileticket=8JhEpd94PvA%3D&mid=902&portalid=0&tabid=87#page=66) and [R53 production codes](https://www.bimmerarchive.org/e-code/r53.html).
 
 ```rust
 // Load additional specs at runtime

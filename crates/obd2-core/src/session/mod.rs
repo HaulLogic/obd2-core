@@ -518,8 +518,19 @@ impl<A: Adapter> Session<A> {
         }
         self.rename_raw_capture_for_vin(&vin);
 
-        let decoded = crate::vehicle::vin::decode(&vin);
+        let mut decoded = crate::vehicle::vin::decode(&vin);
         let spec = self.specs.match_vin(&vin).cloned();
+        // VIN year codes repeat every 30 years. A unique spec can disambiguate
+        // the cycle without changing the standalone VIN decoder's candidates.
+        if let Some(spec) = &spec {
+            let (start, end) = spec.identity.model_years;
+            let years = i32::from(start)..=i32::from(end);
+            if !decoded.year.is_some_and(|year| years.contains(&year))
+                && decoded.year_alt.is_some_and(|year| years.contains(&year))
+            {
+                std::mem::swap(&mut decoded.year, &mut decoded.year_alt);
+            }
+        }
         let supported_pids = self.supported_pids_cache.clone().unwrap_or_default();
         let profile = VehicleProfile {
             vin: vin.clone(),

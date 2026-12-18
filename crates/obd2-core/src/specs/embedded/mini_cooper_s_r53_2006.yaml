@@ -1,0 +1,67 @@
+# US 2006 MINI Cooper S hatchback. The RE33 descriptor separates this car
+# from the RC33 Cooper, RH33 convertible and RE93 GP. Position 8 is restraint.
+# Reference: AIPSO 2006 VIN description, MINI / Cars, VIN-2006-28.
+# Engine values and alert limits follow the W11B16 reference in obd2-dash.
+spec_version: "1.0"
+identity:
+  name: "2006 MINI Cooper S (R53)"
+  model_years: [2006, 2006]
+  makes: [MINI]
+  models: ["Cooper S", "Cooper S (R53)"]
+  engine:
+    code: W11B16
+    displacement_l: 1.6
+    cylinders: 4
+    layout: I4
+    aspiration: supercharged
+    fuel_type: gasoline
+    compression_ratio: 8.3
+    max_power_kw: 125.0
+    max_torque_nm: 220.0
+    redline_rpm: 6800
+    idle_rpm_warm: 750
+    idle_rpm_cold: 1100
+  transmission: null
+  vin_match:
+    wmi_prefixes: ["WMWRE33"]
+    vin_8th_digit: ['5']
+    year_range: [2006, 2006]
+
+communication:
+  buses:
+    - id: auto
+      protocol: Auto
+      speed_bps: 0
+      modules: []
+      description: "Adapter auto-detect"
+  elm327_protocol_code: "0"
+
+thresholds:
+  engine:
+    - name: rpm
+      threshold:
+        warning_high: 6200.0
+        critical_high: 6800.0
+        unit: RPM
+    - name: coolant_temp
+      threshold:
+        warning_high: 100.0
+        critical_high: 110.0
+        unit: "°C"
+
+# Standard requests only. The connected ECU determines PID availability.
+polling_groups:
+  - name: powertrain
+    description: "Engine speed, road speed, load and manifold pressure"
+    target_interval_ms: 500
+    steps:
+      - target: broadcast
+        standard_pids: [0x0C, 0x0D, 0x04, 0x0B]
+        enhanced_pids: []
+  - name: temperatures
+    description: "Engine coolant and intake air"
+    target_interval_ms: 2000
+    steps:
+      - target: broadcast
+        standard_pids: [0x05, 0x0F]
+        enhanced_pids: []
