@@ -5,7 +5,7 @@ use super::{
     RoutedRequest,
 };
 use crate::error::Obd2Error;
-use crate::protocol::dtc::Dtc;
+use crate::protocol::dtc::{Dtc, DtcStatus};
 use crate::protocol::pid::Pid;
 use crate::protocol::service::ServiceRequest;
 use crate::vehicle::Protocol;
@@ -221,12 +221,12 @@ impl Adapter for MockAdapter {
                 }
             }
 
-            // Mode 03: Read stored DTCs
-            0x03 => {
+            0x03 | 0x07 | 0x0A => {
+                let status = DtcStatus::for_service(req.service_id)?;
                 let mut result = Vec::new();
-                for dtc in &self.dtcs {
+                for dtc in self.dtcs.iter().filter(|dtc| dtc.status == status) {
                     // Encode DTC back to bytes (simplified)
-                    if dtc.code.len() == 5 {
+                    if dtc.code.len() == 5 && dtc.code.is_ascii() {
                         let prefix = match dtc.code.chars().next() {
                             Some('P') => 0x00u8,
                             Some('C') => 0x40,

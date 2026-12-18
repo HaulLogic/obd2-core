@@ -72,6 +72,13 @@ pub fn decode_elm_response_payloads_for_command(
             let len = usize::from_str_radix(line, 16)
                 .map_err(|_| Obd2Error::ParseError("invalid CAN length".into()))?;
             numbered_can_reply(len, &mut lines)?
+        } else if family == BusFamily::Can
+            && line.starts_with("0:")
+            && is_mode09_vin_request(echo_command)
+        {
+            // Some adapters omit the length line. Only infer it for a fixed
+            // Mode 09 VIN reply (49 02 01 followed by 17 characters).
+            numbered_can_reply(20, &mut std::iter::once(line).chain(&mut lines))?
         } else {
             decode_line(line, family, skip_bytes, expected_prefix.as_deref())?
         };
