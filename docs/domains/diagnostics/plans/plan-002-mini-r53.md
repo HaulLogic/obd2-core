@@ -45,6 +45,14 @@ Preserve existing VIN matches, protocol detection, generic fallback and hardware
 - [x] Surface the R53 identity and use standard vehicle readings and engine thresholds.
 - [x] Verify with the real dashboard and record hardware gaps.
 
+### Task 3: Live R53 connection and polling
+**Files:** Core `adapter/elm327.rs`, dash `session_runner.rs`, Cargo pin and lockfile, `MANUAL.md`.
+**Governing:** OBD-REQ-002 FR-2 and AC-2. Jared directed the three fixes on 2026-12-18 after the ignition-on, engine-off check.
+**Verification:** Hybrid checks from both AGENTS.md files. Exercise the same USB adapter and car across the twentieth polling cycle. Compare ISO initialization, the ECU support bitmap, request counts and RPM intervals. Keep VINs out of tracked evidence.
+- [ ] Preserve the ISO 9141 session established by the successful PID discovery request and keep adapter wakeups.
+- [ ] Use the matched R53's advertised standard PIDs and keep the 72-request Mode 05 sweep out of its periodic polling. Preserve explicit diagnostics and other vehicles' policies.
+- [ ] Reconnect and measure live traffic, including fault and readiness scans.
+
 ## Dependencies and Risks
 Dash pins the local core revision. The remote needs that revision before a fresh checkout can build.
 

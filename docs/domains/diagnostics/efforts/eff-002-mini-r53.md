@@ -2,7 +2,7 @@
 id: OBD-EFF-002
 type: effort
 domain: diagnostics
-status: closing
+status: building
 owner: Jared
 base: eff01bea1eb2cda2c336cb186fe7f880c85b741d
 review: yes
@@ -18,6 +18,7 @@ The 2006 MINI Cooper S R53 is recognized offline in core and the dashboard.
 
 ## Members
 - OBD-PLAN-002 — Shared R53 identification and dashboard integration — coded (502df00)
+- 2026-12-18 — Live validation and corrections in Task 3 — building
 
 ## Closure
 - Review: gpt-6.3-astra, 2026-12-17. Ready to merge with fixes.
