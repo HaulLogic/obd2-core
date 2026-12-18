@@ -40,6 +40,10 @@ impl Pid {
     pub const MAF: Pid = Pid(0x10);
     pub const THROTTLE_POSITION: Pid = Pid(0x11);
 
+    pub const O2_SENSORS_PRESENT: Pid = Pid(0x13);
+    pub const O2_SENSOR_1_VOLTAGE: Pid = Pid(0x14);
+    pub const O2_SENSOR_2_VOLTAGE: Pid = Pid(0x15);
+
     // OBD standards
     pub const OBD_STANDARD: Pid = Pid(0x1C);
     pub const RUN_TIME: Pid = Pid(0x1F);
@@ -109,6 +113,9 @@ impl Pid {
             0x0F => "Intake Air Temperature",
             0x10 => "MAF Air Flow Rate",
             0x11 => "Throttle Position",
+            0x13 => "Oxygen Sensors Present",
+            0x14 => "O₂ Sensor 1 Voltage",
+            0x15 => "O₂ Sensor 2 Voltage",
             0x1C => "OBD Standard",
             0x1F => "Run Time Since Start",
             0xA6 => "Total Vehicle Distance",
@@ -150,7 +157,7 @@ impl Pid {
     /// Measurement unit for this PID.
     pub fn unit(&self) -> &'static str {
         match self.0 {
-            0x00 | 0x01 | 0x03 | 0x20 | 0x40 | 0x60 => "bitfield",
+            0x00 | 0x01 | 0x03 | 0x13 | 0x20 | 0x40 | 0x60 => "bitfield",
             0x04
             | 0x06..=0x09
             | 0x11
@@ -175,7 +182,7 @@ impl Pid {
             0x1F => "s",
             0x21 | 0x31 | 0xA6 => "km",
             0x30 => "count",
-            0x42 => "V",
+            0x14 | 0x15 | 0x42 => "V",
             0x44 => "\u{03BB}",
             0x5E => "L/h",
             0x63 => "Nm",
@@ -187,7 +194,10 @@ impl Pid {
     pub fn response_bytes(&self) -> u8 {
         match self.0 {
             0x00 | 0x01 | 0x20 | 0x40 | 0x60 | 0xA6 => 4, // bitmaps / total distance
-            0x0C
+            0x03
+            | 0x14
+            | 0x15
+            | 0x0C
             | 0x10
             | 0x1F
             | 0x21
@@ -207,7 +217,7 @@ impl Pid {
     /// The type of value this PID returns.
     pub fn value_type(&self) -> ValueType {
         match self.0 {
-            0x00 | 0x01 | 0x03 | 0x20 | 0x40 | 0x60 => ValueType::Bitfield,
+            0x00 | 0x01 | 0x03 | 0x13 | 0x20 | 0x40 | 0x60 => ValueType::Bitfield,
             0x1C => ValueType::State,
             _ => ValueType::Scalar,
         }
@@ -233,6 +243,9 @@ impl Pid {
             Self::INTAKE_AIR_TEMP,
             Self::MAF,
             Self::THROTTLE_POSITION,
+            Self::O2_SENSORS_PRESENT,
+            Self::O2_SENSOR_1_VOLTAGE,
+            Self::O2_SENSOR_2_VOLTAGE,
             Self::OBD_STANDARD,
             Self::RUN_TIME,
             Self::SUPPORTED_PIDS_21_40,
@@ -299,7 +312,10 @@ impl Pid {
             // Bitmaps (4 bytes)
             0x00 | 0x20 | 0x40 | 0x60 => {
                 let raw = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
-                Ok(Value::Bitfield(Bitfield { raw, flags: vec![] }))
+                let flags = supported_codes(&data[..4], self.0)
+                    .map(|code| (format!("{code:02X}"), true))
+                    .collect();
+                Ok(Value::Bitfield(Bitfield { raw, flags }))
             }
 
             // Monitor Status (special bitfield)
@@ -317,8 +333,29 @@ impl Pid {
 
             // Fuel system status
             0x03 => {
-                let raw = u32::from(data[0]);
-                Ok(Value::Bitfield(Bitfield { raw, flags: vec![] }))
+                // Preserve the first system in the low byte. Zero in the
+                // second slot means no second system is reporting.
+                let raw = u32::from(u16::from_le_bytes([data[0], data[1]]));
+                let mut flags = Vec::with_capacity(2);
+                for (index, &code) in data[..2].iter().enumerate() {
+                    let status = match code {
+                        0 if index == 1 => continue,
+                        0 => "No status",
+                        1 => "Open loop (warm-up)",
+                        2 => "Closed loop",
+                        4 => "Open loop (load or fuel cut)",
+                        8 => "Open loop (fault)",
+                        16 => "Closed loop (feedback fault)",
+                        _ => {
+                            return Err(Obd2Error::ParseError(format!(
+                                "invalid fuel system {} status {code:#04x}",
+                                index + 1
+                            )))
+                        }
+                    };
+                    flags.push((format!("{} · {status}", index + 1), true));
+                }
+                Ok(Value::Bitfield(Bitfield { raw, flags }))
             }
 
             // Percentage: A * 100 / 255
@@ -350,8 +387,44 @@ impl Pid {
             // MAF: (256*A + B) / 100
             0x10 => Ok(Value::Scalar((256.0 * a + b) / 100.0)),
 
-            // OBD Standard (state)
-            0x1C => Ok(Value::State(format!("Standard {}", data[0]))),
+            // PID 13 maps four sensor positions per bank, low bit first.
+            0x13 => {
+                let flags = (0..8)
+                    .map(|i| {
+                        (
+                            format!("B{}S{}", i / 4 + 1, i % 4 + 1),
+                            data[0] & (1 << i) != 0,
+                        )
+                    })
+                    .collect();
+                Ok(Value::Bitfield(Bitfield {
+                    raw: u32::from(data[0]),
+                    flags,
+                }))
+            }
+            // The second byte is a separate fuel trim (FF when unused),
+            // never the low byte of the voltage. Reading retains both bytes.
+            0x14 | 0x15 => Ok(Value::Scalar(a / 200.0)),
+
+            0x1C => Ok(Value::State(
+                match data[0] {
+                    1 => "OBD-II (CARB)",
+                    2 => "OBD (EPA)",
+                    3 => "OBD and OBD-II",
+                    4 => "OBD-I",
+                    5 => "Non-OBD",
+                    6 => "EOBD",
+                    7 => "EOBD and OBD-II",
+                    8 => "EOBD and OBD",
+                    9 => "EOBD, OBD and OBD-II",
+                    10 => "JOBD",
+                    11 => "JOBD and OBD-II",
+                    12 => "JOBD and EOBD",
+                    13 => "JOBD, EOBD and OBD-II",
+                    other => return Ok(Value::State(format!("Standard {other}"))),
+                }
+                .to_owned(),
+            )),
 
             // Run time / distance: 256*A + B (seconds or km)
             0x1F | 0x21 | 0x31 => Ok(Value::Scalar(256.0 * a + b)),
@@ -398,6 +471,16 @@ impl Pid {
             ))),
         }
     }
+}
+
+/// Mode 01 support pages number the high bit of the first byte as base + 1.
+pub(crate) fn supported_codes(data: &[u8], base: u8) -> impl Iterator<Item = u8> + '_ {
+    data.iter().enumerate().flat_map(move |(byte, &mask)| {
+        (0..8).filter_map(move |bit| {
+            (mask & (0x80 >> bit) != 0).then_some(())?;
+            u8::try_from(usize::from(base) + byte * 8 + bit + 1).ok()
+        })
+    })
 }
 
 impl std::fmt::Display for Pid {

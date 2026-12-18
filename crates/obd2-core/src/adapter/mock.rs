@@ -88,6 +88,7 @@ impl MockAdapter {
     /// Generate a realistic mock response for a standard PID.
     fn mock_pid_response(&self, pid: u8) -> Vec<u8> {
         match pid {
+            0x03 => vec![0x02, 0x00], // First fuel system in closed loop.
             // Engine performance (1-byte)
             0x04 => vec![0x40], // Engine load: 25%
             0x05 => vec![0x5A], // Coolant temp: 50°C (90-40)

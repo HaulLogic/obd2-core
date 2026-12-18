@@ -408,16 +408,7 @@ impl Elm327Adapter {
     /// `data` is the 4 bitmap bytes, `base_pid` is the PID that was queried
     /// (0x00, 0x20, 0x40, 0x60). Bit 31 (MSB of first byte) = base_pid + 1.
     pub fn parse_supported_pids(data: &[u8], base_pid: u8) -> Vec<u8> {
-        let mut pids = Vec::new();
-        for (byte_idx, &byte) in data.iter().enumerate() {
-            for bit in 0..8 {
-                if byte & (0x80 >> bit) != 0 {
-                    let pid = base_pid + (byte_idx as u8 * 8) + bit + 1;
-                    pids.push(pid);
-                }
-            }
-        }
-        pids
+        crate::protocol::pid::supported_codes(data, base_pid).collect()
     }
 
     /// Check if response indicates an error.
