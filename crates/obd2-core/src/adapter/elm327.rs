@@ -188,7 +188,8 @@ impl Elm327Adapter {
     async fn apply_protocol_runtime_policy(&mut self, protocol: Protocol) -> Result<(), Obd2Error> {
         match protocol {
             Protocol::Iso9141(_) => {
-                self.send_command_raw("ATSI").await?;
+                // Both discovery paths already received 41 00. A second slow
+                // init breaks the active K-line session on the R53 (STN2232).
                 self.send_command_raw("ATSW96").await?;
                 self.send_command_raw("ATWM686AF10100").await?;
             }
