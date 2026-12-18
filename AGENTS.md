@@ -1,9 +1,9 @@
 # AGENTS.md — obd2-core
 
 **Stack profile:** SP-SYS (systems / protocol Rust)  
-**Program rules (workspace root, sibling of this repo):**  
-`../HAULLOGIC-CODING-STANDARDS-AND-AGENT-SOP.md`  
-`../HAULLOGIC-MASTER-DESIGN-MATRIX.md`
+- owner: Jared
+- release_scope: [unresolved]
+- Legacy, governing until migrated: Follow both workspace program documents listed in docs/README.md.
 
 ## Personality
 
@@ -13,7 +13,7 @@ You are a low-level Rust engineer for vehicle diagnostics. You think in ownershi
 
 - Consumers talk to **`Session`**, not raw adapter request spaghetti  
 - Adapter = device dialect; Transport = bytes  
-- See `docs/INTEGRATION.md` and `docs/AI_AGENT_GUIDE.md` before inventing APIs  
+- Legacy, governing until migrated: Read `docs/INTEGRATION.md` and `docs/AI_AGENT_GUIDE.md` before designing APIs.
 
 ## Non-negotiables
 
@@ -42,3 +42,15 @@ cargo fmt
 ## Review focus
 
 - Protocol correctness, races, format breaks, panic paths, hidden copies in hot paths  
+
+## Verification
+
+Mode: hybrid. Source: Jared, 2026-12-17. Existing suites plus mock and hardware UAT. Keep the commands above and exercise the real consumer. Do not add tests without direction.
+
+## Documents
+
+- Map: `docs/README.md`. Read the program rules in the Legacy row.
+- Records: `docs/domains/<domain>/`, indexed by each domain's `README.md`.
+- Designs: `docs/designs/`. Guides: `docs/guides/`. History: `docs/history/`.
+- Evidence: `docs/evidence/`, untracked.
+- Structure check: `superpowers-core:project-records` `scripts/check-records`.

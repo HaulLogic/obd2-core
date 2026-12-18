@@ -2,3 +2,6 @@
 **/*.rs.bk
 *.swp
 .env*.local
+
+# Local verification evidence
+docs/evidence/
