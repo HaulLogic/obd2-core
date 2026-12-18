@@ -388,7 +388,7 @@ fn parse_hex_byte(text: &str) -> Result<u8, GmEnhancedDecodeError> {
 
 /// Conversion metadata for the LLY ECM and Allison TCM. RXF carries
 /// the source display's decimal placement, separate from MTH arithmetic.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LlySignal {
     pub unit: &'static str,
     pub decode: GmDecodeKind,
