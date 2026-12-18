@@ -34,16 +34,16 @@ Preserve existing VIN matches, protocol detection, generic fallback and hardware
 **Interfaces:** VIN and existing vehicle catalogue to a matched Session profile.
 **Governing:** OBD-REQ-002 AC-1.
 **Verification:** Locked workspace checks, VIN scan and observation through dash.
-- [ ] Match the hatchback descriptor and year, carry the W11B16 metadata and verify the selected year.
-- [ ] Build and commit core for the dashboard dependency pin.
+- [x] Match the hatchback descriptor and year, carry the W11B16 metadata and verify the selected year.
+- [x] Build and commit core for the dashboard dependency pin.
 
 ### Task 2: Dashboard integration
 **Files:** Dash Cargo manifest and lockfile, dashboard mock, database seed, session runner, mode runner, GUI snapshot conversion and manual.
 **Interfaces:** Session profile to the existing dashboard vehicle and signal displays.
 **Governing:** OBD-REQ-002 AC-2.
 **Verification:** Workspace checks, GUI build and existing browser scenarios, mock console and serial emulator where available.
-- [ ] Surface the R53 identity and use standard vehicle readings and engine thresholds.
-- [ ] Verify with the real dashboard and record hardware gaps.
+- [x] Surface the R53 identity and use standard vehicle readings and engine thresholds.
+- [x] Verify with the real dashboard and record hardware gaps.
 
 ## Dependencies and Risks
 Dash pins the local core revision. The remote needs that revision before a fresh checkout can build.
@@ -58,7 +58,7 @@ Dash pins the local core revision. The remote needs that revision before a fresh
 Use the project hybrid policy, unchanged automated suites and consumer UAT.
 
 ## Completion Evidence
-Pending.
+The core definition at 502df00 passed 452 workspace tests and the VIN scan. The dashboard passed 387 workspace tests with one ignored, the GUI build and nine browser scenarios. Both locked builds and Clippy completed. An isolated mock and serial emulator showed the 2006 R53 name, W11B16 and diagnostic results. An unseeded US hatchback retained an unknown gearbox. The convertible and 2005 hatchback did not select this profile. Physical vehicle and native GUI UAT remain pending.
 
 ## Open Questions
 None.
