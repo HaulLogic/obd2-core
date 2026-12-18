@@ -1,6 +1,7 @@
 //! Additional OBD-II diagnostic mode implementations.
 
 use crate::error::Obd2Error;
+#[cfg(test)]
 use crate::protocol::dtc::{Dtc, DtcStatus};
 use crate::protocol::service::{MonitorStatus, ReadinessStatus, TestResult};
 /// Decode Mode 06 on-board monitoring test results.
@@ -51,19 +52,27 @@ pub(crate) fn decode_readiness(data: &[u8]) -> Result<ReadinessStatus, Obd2Error
         let supported = data[2];
         let complete = data[3];
         let diesel_monitors = [
-            (0, "EGR/VVT System"),
-            (1, "Boost Pressure"),
-            (2, "NOx/SCR Monitor"),
-            (3, "NMHC Catalyst"),
-            (4, "Misfire"),
-            (5, "Fuel System"),
-            (6, "Comprehensive Component"),
+            (0, "NMHC Catalyst"),
+            (1, "NOx/SCR Monitor"),
+            (3, "Boost Pressure"),
+            (5, "Exhaust Gas Sensor"),
+            (6, "PM Filter"),
+            (7, "EGR/VVT System"),
         ];
         for (bit, name) in &diesel_monitors {
             monitors.push(MonitorStatus {
                 name: name.to_string(),
                 supported: (supported >> bit) & 1 == 1,
                 complete: (complete >> bit) & 1 != 1, // bit=1 means NOT complete
+            });
+        }
+        // Preserve evidence of a malformed readiness mask without
+        // attributing the reserved bits to a real emissions monitor.
+        if (supported | complete) & 0x14 != 0 {
+            monitors.push(MonitorStatus {
+                name: "Vehicle set reserved diesel readiness bits".into(),
+                supported: false,
+                complete: false,
             });
         }
     } else {
@@ -89,6 +98,19 @@ pub(crate) fn decode_readiness(data: &[u8]) -> Result<ReadinessStatus, Obd2Error
         }
     }
 
+    for (bit, name) in ["Misfire", "Fuel System", "Comprehensive Component"]
+        .iter()
+        .enumerate()
+    {
+        if data[1] & (1 << bit) != 0 {
+            monitors.push(MonitorStatus {
+                name: (*name).into(),
+                supported: true,
+                complete: data[1] & (1 << (bit + 4)) == 0,
+            });
+        }
+    }
+
     Ok(ReadinessStatus {
         mil_on,
         dtc_count,
@@ -97,21 +119,13 @@ pub(crate) fn decode_readiness(data: &[u8]) -> Result<ReadinessStatus, Obd2Error
     })
 }
 
-/// Decode DTC bytes from a Mode 03/07/0A response.
-pub(crate) fn decode_dtc_bytes(data: &[u8], status: DtcStatus) -> Vec<Dtc> {
-    let mut dtcs = Vec::new();
-    let mut i = 0;
-    while i + 1 < data.len() {
-        if data[i] == 0 && data[i + 1] == 0 {
-            i += 2;
-            continue;
-        }
-        let mut dtc = Dtc::from_bytes(data[i], data[i + 1]);
-        dtc.status = status;
-        dtcs.push(dtc);
-        i += 2;
-    }
-    dtcs
+#[cfg(test)]
+fn decode_dtc_bytes(data: &[u8], status: DtcStatus) -> Vec<Dtc> {
+    crate::protocol::dtc::decode_standard_dtcs(data, status, None)
+        .unwrap()
+        .into_iter()
+        .map(|r| r.dtc)
+        .collect()
 }
 
 #[cfg(test)]

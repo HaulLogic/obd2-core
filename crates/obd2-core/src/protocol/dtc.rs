@@ -8,6 +8,74 @@
 //! [`crate::session::diagnostics::enrich_dtcs`] which layers spec-based
 //! descriptions on top of the universal table.
 
+use crate::error::Obd2Error;
+
+/// Fault and the exact two bytes that encoded it, without padding or count.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandardDtc {
+    pub dtc: Dtc,
+    pub raw: [u8; 2],
+}
+
+impl DtcStatus {
+    pub fn for_service(service: u8) -> Result<Self, Obd2Error> {
+        match service {
+            0x03 => Ok(Self::Stored),
+            0x07 => Ok(Self::Pending),
+            0x0A => Ok(Self::Permanent),
+            _ => Err(Obd2Error::ParseError(format!(
+                "service {service:02X} does not return standard DTCs"
+            ))),
+        }
+    }
+}
+
+/// Normalize one ECU response before joining records from separate responders.
+/// CAN normally includes a count. Adapters may already supply bare pairs.
+pub(crate) fn response_pairs(data: &[u8], can: bool) -> Result<&[u8], Obd2Error> {
+    if data.is_empty() {
+        return Err(Obd2Error::ParseError(
+            "DTC response is missing its data".into(),
+        ));
+    }
+    if data.len() % 2 == 0 {
+        return Ok(data);
+    }
+    if can && usize::from(data[0]) * 2 == data.len() - 1 {
+        return Ok(&data[1..]);
+    }
+    Err(Obd2Error::ParseError(format!(
+        "invalid DTC record length or count in {} response bytes",
+        data.len()
+    )))
+}
+
+/// Decode normalized pairs from an adapter. A partial record invalidates the read.
+pub fn decode_standard_dtcs(
+    data: &[u8],
+    status: DtcStatus,
+    module: Option<&str>,
+) -> Result<Vec<StandardDtc>, Obd2Error> {
+    let pairs = data.chunks_exact(2);
+    if !pairs.remainder().is_empty() {
+        return Err(Obd2Error::ParseError(
+            "vehicle returned a partial DTC".into(),
+        ));
+    }
+    let mut records = Vec::with_capacity(pairs.len());
+    for pair in pairs {
+        let raw = [pair[0], pair[1]];
+        if raw == [0, 0] {
+            continue;
+        }
+        let mut dtc = Dtc::from_bytes(raw[0], raw[1]);
+        dtc.status = status;
+        dtc.source_module = module.map(str::to_owned);
+        records.push(StandardDtc { dtc, raw });
+    }
+    Ok(records)
+}
+
 /// A Diagnostic Trouble Code read from the vehicle.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dtc {

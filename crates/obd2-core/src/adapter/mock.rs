@@ -265,7 +265,7 @@ impl Adapter for MockAdapter {
                     // Return mock O2 data for B1S1 and B1S2 (sensors 0x01, 0x02)
                     (Some(_tid), Some(&sensor)) if sensor <= 0x02 => {
                         // Return a realistic threshold voltage ~0.45V = 90 * 0.005
-                        Ok(vec![0x00, 0x5A])
+                        Ok(vec![0x5A])
                     }
                     // Other sensors not present
                     _ => Err(Obd2Error::NoData),

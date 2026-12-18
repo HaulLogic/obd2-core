@@ -20,6 +20,16 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 use tracing::debug;
 
+fn format_command(service_id: u8, data: &[u8]) -> String {
+    let mut cmd = String::with_capacity(2 + (data.len() * 2));
+    write!(&mut cmd, "{:02X}", service_id).expect("write to string");
+    for byte in data {
+        write!(&mut cmd, "{:02X}", byte).expect("write to string");
+    }
+
+    cmd
+}
+
 /// Default adapter info returned before initialization.
 fn default_adapter_info() -> AdapterInfo {
     AdapterInfo {
@@ -272,6 +282,7 @@ impl Elm327Adapter {
             return Ok(());
         };
         self.set_header(&header).await?;
+        self.current_header = None;
         self.push_event(
             AdapterEventKind::HeaderReset {
                 header: header.clone(),
@@ -301,15 +312,11 @@ impl Elm327Adapter {
     ) -> Result<Vec<u8>, Obd2Error> {
         self.apply_target(target).await?;
 
-        let mut cmd = String::with_capacity(2 + (data.len() * 2));
-        write!(&mut cmd, "{:02X}", service_id).expect("write to string");
-        for byte in data {
-            write!(&mut cmd, "{:02X}", byte).expect("write to string");
-        }
-
+        let cmd = format_command(service_id, data);
         let response = self.send_command(&cmd).await?;
         let skip = match service_id {
-            0x01 | 0x02 => 2,
+            0x01 => 2,
+            0x02 | 0x05 => 3,
             0x03 | 0x04 | 0x07 | 0x0A => 1,
             0x09 => 2,
             0x22 | 0x21 => 3,
@@ -337,7 +344,13 @@ impl Elm327Adapter {
         match service_id {
             0x01 | 0x02 => {
                 if let Some(pid) = request_data.first().copied() {
-                    payload.truncate(Pid(pid).response_bytes() as usize);
+                    // Mode 02 PID 02 identifies the fault that triggered this frame.
+                    let width = if service_id == 2 && pid == 2 {
+                        2
+                    } else {
+                        Pid(pid).response_bytes() as usize
+                    };
+                    payload.truncate(width);
                 }
             }
             _ => {}
@@ -647,11 +660,46 @@ impl Adapter for Elm327Adapter {
     }
 
     async fn routed_request(&mut self, req: &RoutedRequest) -> Result<Vec<u8>, Obd2Error> {
+        // Keep ECU boundaries until the bus-specific record count is checked.
+        // The low-level request() API still exposes the original data bytes.
+        let standard = matches!(req.service_id, 0x03 | 0x07 | 0x0A) && req.data.is_empty();
+        let class2 = req.service_id == 0x19 && self.protocol_family() == BusFamily::J1850;
+        if standard || class2 {
+            self.apply_target(&req.target).await?;
+            let cmd = format_command(req.service_id, &req.data);
+            let response = self.send_command(&cmd).await?;
+            Self::check_response_error(&response)?;
+            let family = self.protocol_family();
+            let replies = elm_codec::decode_elm_response_payloads_for_command(
+                &response,
+                family,
+                1,
+                Some(&cmd),
+            )?;
+            let mut data = Vec::new();
+            for reply in replies {
+                if standard {
+                    data.extend_from_slice(crate::protocol::dtc::response_pairs(
+                        &reply,
+                        family == BusFamily::Can,
+                    )?);
+                } else {
+                    if reply.len() % 3 != 0 {
+                        return Err(Obd2Error::ParseError(
+                            "vehicle returned a partial Class 2 DTC".into(),
+                        ));
+                    }
+                    data.extend(reply);
+                }
+            }
+            return Ok(data);
+        }
         self.send_routed_command(req.service_id, &req.data, &req.target)
             .await
     }
 
     async fn supported_pids(&mut self) -> Result<HashSet<Pid>, Obd2Error> {
+        self.clear_targeting().await?;
         let mut all_supported = HashSet::new();
 
         // Follow only pages claimed by the continuation bit. Four pages cover

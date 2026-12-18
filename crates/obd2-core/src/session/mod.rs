@@ -25,6 +25,20 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+// Dropping a pending I/O future must release the session as well.
+struct BusyGuard<'a>(&'a mut bool);
+impl<'a> BusyGuard<'a> {
+    fn enter(flag: &'a mut bool) -> Self {
+        *flag = true;
+        Self(flag)
+    }
+}
+impl Drop for BusyGuard<'_> {
+    fn drop(&mut self) {
+        *self.0 = false;
+    }
+}
+
 /// The primary entry point for all OBD-II operations.
 ///
 /// A Session wraps an Adapter and provides high-level methods for
@@ -292,10 +306,10 @@ impl<A: Adapter> Session<A> {
             return Err(Obd2Error::AdapterBusy);
         }
 
-        self.request_in_flight = true;
+        let busy = BusyGuard::enter(&mut self.request_in_flight);
         let result = self.adapter.supported_pids().await;
         let events = self.adapter.drain_events();
-        self.request_in_flight = false;
+        drop(busy);
         self.apply_adapter_events(&events);
 
         let pids = result?;
@@ -309,114 +323,84 @@ impl<A: Adapter> Session<A> {
 
     // -- Mode 03/07/0A: DTCs --
 
-    /// Read stored (confirmed) DTCs via broadcast.
-    pub async fn read_dtcs(&mut self) -> Result<Vec<Dtc>, Obd2Error> {
-        self.ensure_initialized().await?;
-        self.read_dtcs_with_target(0x03, DtcStatus::Stored, Target::Broadcast, None)
-            .await
-    }
-
-    /// Read pending DTCs (Mode 07).
-    pub async fn read_pending_dtcs(&mut self) -> Result<Vec<Dtc>, Obd2Error> {
-        self.ensure_initialized().await?;
-        self.read_dtcs_with_target(0x07, DtcStatus::Pending, Target::Broadcast, None)
-            .await
-    }
-
-    /// Read permanent DTCs (Mode 0A).
-    pub async fn read_permanent_dtcs(&mut self) -> Result<Vec<Dtc>, Obd2Error> {
-        self.ensure_initialized().await?;
-        self.read_dtcs_with_target(0x0A, DtcStatus::Permanent, Target::Broadcast, None)
-            .await
-    }
-
-    /// Read stored DTCs from a specific resolved module using standard Mode 03.
-    pub async fn read_dtcs_on_module(&mut self, module: ModuleId) -> Result<Vec<Dtc>, Obd2Error> {
-        self.ensure_initialized().await?;
-        self.read_dtcs_with_target(
-            0x03,
-            DtcStatus::Stored,
-            Target::Module(module.0.clone()),
-            Some(&module),
-        )
-        .await
-    }
-
-    /// Read and enrich all standard DTC classes.
-    pub async fn read_all_dtcs(&mut self) -> Result<Vec<Dtc>, Obd2Error> {
-        self.ensure_initialized().await?;
-
-        let mut all_dtcs = Vec::new();
-        match self.read_dtcs().await {
-            Ok(mut stored) => all_dtcs.append(&mut stored),
-            Err(Obd2Error::NoData) => {}
-            Err(e) => return Err(e),
-        }
-
-        if let Ok(mut pending) = self.read_pending_dtcs().await {
-            all_dtcs.append(&mut pending);
-        }
-        if let Ok(mut permanent) = self.read_permanent_dtcs().await {
-            all_dtcs.append(&mut permanent);
-        }
-
-        for module in self.dtc_scan_modules() {
-            self.append_module_dtcs(&mut all_dtcs, &module).await;
-        }
-
-        diagnostics::dedup_dtcs(&mut all_dtcs);
-        diagnostics::enrich_dtcs(&mut all_dtcs, self.spec());
-        Ok(all_dtcs)
-    }
-
-    async fn append_module_dtcs(&mut self, all_dtcs: &mut Vec<Dtc>, module: &ModuleId) {
-        for (service_id, status) in [
-            (0x03, DtcStatus::Stored),
-            (0x07, DtcStatus::Pending),
-            (0x0A, DtcStatus::Permanent),
-        ] {
-            match self
-                .read_dtcs_with_target(
-                    service_id,
-                    status,
-                    Target::Module(module.0.clone()),
-                    Some(module),
-                )
-                .await
-            {
-                Ok(mut dtcs) => all_dtcs.append(&mut dtcs),
-                Err(Obd2Error::NoData) => {}
-                Err(err) => {
-                    tracing::debug!(
-                        module = %module.0,
-                        service = %format_args!("{service_id:02X}"),
-                        "module DTC scan skipped: {err}"
-                    );
-                }
-            }
-        }
-    }
-
-    async fn read_dtcs_with_target(
+    /// Read one standard DTC service, retaining record bytes and the resolved target.
+    pub async fn read_standard_dtcs(
         &mut self,
-        service_id: u8,
-        status: DtcStatus,
+        service: u8,
         target: Target,
-        source_module: Option<&ModuleId>,
-    ) -> Result<Vec<Dtc>, Obd2Error> {
+    ) -> Result<Vec<crate::protocol::dtc::StandardDtc>, Obd2Error> {
+        let status = DtcStatus::for_service(service)?;
+        self.ensure_initialized().await?;
         let req = ServiceRequest {
-            service_id,
-            data: vec![],
+            service_id: service,
+            data: Vec::new(),
             target,
         };
         let data = self.send_request(&req).await?;
-        let mut dtcs = modes::decode_dtc_bytes(&data, status);
-        if let Some(module) = source_module {
-            for dtc in &mut dtcs {
-                dtc.source_module = Some(module.0.clone());
+        let module = match &req.target {
+            Target::Broadcast => None,
+            Target::Module(name) => Some(name.as_str()),
+        };
+        let mut records = crate::protocol::dtc::decode_standard_dtcs(&data, status, module)?;
+        for record in &mut records {
+            diagnostics::enrich_dtcs(std::slice::from_mut(&mut record.dtc), self.spec());
+        }
+        Ok(records)
+    }
+
+    async fn read_dtc_codes(&mut self, service: u8, target: Target) -> Result<Vec<Dtc>, Obd2Error> {
+        Ok(self
+            .read_standard_dtcs(service, target)
+            .await?
+            .into_iter()
+            .map(|record| record.dtc)
+            .collect())
+    }
+
+    /// Read stored (confirmed) DTCs via broadcast.
+    pub async fn read_dtcs(&mut self) -> Result<Vec<Dtc>, Obd2Error> {
+        self.read_dtc_codes(0x03, Target::Broadcast).await
+    }
+
+    pub async fn read_pending_dtcs(&mut self) -> Result<Vec<Dtc>, Obd2Error> {
+        self.read_dtc_codes(0x07, Target::Broadcast).await
+    }
+
+    pub async fn read_permanent_dtcs(&mut self) -> Result<Vec<Dtc>, Obd2Error> {
+        self.read_dtc_codes(0x0A, Target::Broadcast).await
+    }
+
+    pub async fn read_dtcs_on_module(&mut self, module: ModuleId) -> Result<Vec<Dtc>, Obd2Error> {
+        self.read_dtc_codes(0x03, Target::Module(module.0)).await
+    }
+
+    /// Aggregate available services. Use read_standard_dtcs for per-request coverage.
+    pub async fn read_all_dtcs(&mut self) -> Result<Vec<Dtc>, Obd2Error> {
+        self.ensure_initialized().await?;
+        let mut all = Vec::new();
+        let mut replied = false;
+        let targets = std::iter::once(Target::Broadcast).chain(
+            self.dtc_scan_modules()
+                .into_iter()
+                .map(|module| Target::Module(module.0)),
+        );
+        for target in targets {
+            for service in [0x03, 0x07, 0x0A] {
+                match self.read_standard_dtcs(service, target.clone()).await {
+                    Ok(records) => {
+                        replied = true;
+                        all.extend(records.into_iter().map(|record| record.dtc));
+                    }
+                    Err(Obd2Error::NoData) => continue,
+                    Err(err) => return Err(err),
+                }
             }
         }
-        Ok(dtcs)
+        if !replied {
+            return Err(Obd2Error::NoData);
+        }
+        diagnostics::dedup_dtcs(&mut all);
+        Ok(all)
     }
 
     fn dtc_scan_modules(&self) -> Vec<ModuleId> {
@@ -501,6 +485,20 @@ impl<A: Adapter> Session<A> {
     pub async fn identify_vehicle_identity(&mut self) -> Result<VehicleProfile, Obd2Error> {
         self.ensure_initialized().await?;
         let vin = self.read_vin().await?;
+        self.install_vehicle_identity(vin)
+    }
+
+    /// Install a validated identity obtained by a retry without another wire read.
+    pub fn install_vehicle_identity(&mut self, vin: String) -> Result<VehicleProfile, Obd2Error> {
+        if !crate::vehicle::vin::validate_vin_charset(&vin) {
+            return Err(Obd2Error::ParseError(
+                "vehicle returned invalid VIN characters".into(),
+            ));
+        }
+        if self.profile.as_ref().is_some_and(|p| p.vin != vin) {
+            self.supported_pids_cache = None;
+            self.visible_ecus.clear();
+        }
         self.rename_raw_capture_for_vin(&vin);
 
         let decoded = crate::vehicle::vin::decode(&vin);
@@ -531,6 +529,20 @@ impl<A: Adapter> Session<A> {
         self.profile
             .clone()
             .ok_or_else(|| Obd2Error::Adapter("vehicle profile missing after identity scan".into()))
+    }
+
+    /// Mode 02 PID 02 identifies the stored DTC that triggered the frame.
+    pub async fn freeze_frame_dtc(&mut self, frame: u8) -> Result<Option<Dtc>, Obd2Error> {
+        let bytes = self
+            .raw_request(0x02, &[0x02, frame], Target::Broadcast)
+            .await?;
+        match bytes.as_slice() {
+            [0, 0] => Ok(None),
+            [a, b] => Ok(Some(Dtc::from_bytes(*a, *b))),
+            _ => Err(Obd2Error::ParseError(
+                "vehicle returned an invalid freeze-frame DTC".into(),
+            )),
+        }
     }
 
     /// Read freeze frame data for a PID and frame index.
@@ -588,10 +600,40 @@ impl<A: Adapter> Session<A> {
         };
         let data = self.send_request(&req).await?;
 
-        let value = enhanced::decode_enhanced_value(self.spec(), did, &module, &data);
+        let definition = enhanced::find_enhanced_pid_from_spec(self.spec(), did, &module);
+        let lly = definition
+            .filter(|pid| {
+                pid.service_id == 0x22
+                    && pid.command_suffix.as_deref() == Some(&[1])
+                    && self
+                        .spec()
+                        .is_some_and(|spec| spec.identity.engine.code == "LLY")
+                    && module
+                        .0
+                        .eq_ignore_ascii_case(if did == 0x1940 { "tcm" } else { "ecm" })
+            })
+            .and_then(|_| crate::protocol::gm::lly_signal(did));
+        let (value, unit) = if let Some(signal) = lly {
+            let sample = signal
+                .decode(did, &[1], &data)
+                .map_err(|err| Obd2Error::ParseError(err.to_string()))?;
+            (
+                crate::protocol::enhanced::Value::Scalar(sample.value),
+                sample.unit,
+            )
+        } else {
+            let measurement = definition
+                .map(|pid| enhanced::measurement(pid, &data))
+                .transpose()?
+                .unwrap_or(&data);
+            (
+                enhanced::decode_enhanced_value(self.spec(), did, &module, measurement),
+                definition.map(enhanced::unit).unwrap_or(""),
+            )
+        };
         Ok(Reading {
             value,
-            unit: "",
+            unit,
             timestamp: Instant::now(),
             raw_bytes: data,
             source: ReadingSource::Live,
@@ -618,7 +660,8 @@ impl<A: Adapter> Session<A> {
         self.ensure_initialized().await?;
         let mut results = Vec::new();
 
-        for sensor_byte in 0x01..=0x08u8 {
+        for index in 0..8 {
+            let sensor_byte = 1u8 << index;
             let req = ServiceRequest {
                 service_id: 0x05,
                 data: vec![test_id, sensor_byte],
@@ -626,13 +669,13 @@ impl<A: Adapter> Session<A> {
             };
 
             match self.send_request(&req).await {
-                Ok(data) if data.len() >= 2 => {
+                Ok(data) if !data.is_empty() => {
                     let Some(sensor) =
-                        crate::protocol::service::O2SensorLocation::from_byte(sensor_byte)
+                        crate::protocol::service::O2SensorLocation::from_byte(index + 1)
                     else {
                         continue;
                     };
-                    let raw_value = u16::from_be_bytes([data[0], data[1]]);
+                    let raw_value = u16::from(data[0]);
                     let (test_name, unit, convert) =
                         crate::protocol::service::o2_test_info(test_id);
                     results.push(crate::protocol::service::O2TestResult {
@@ -1033,14 +1076,12 @@ impl<A: Adapter> Session<A> {
         if self.request_in_flight {
             return Err(Obd2Error::AdapterBusy);
         }
-        self.request_in_flight = true;
+        let busy = BusyGuard::enter(&mut self.request_in_flight);
         let result = self.adapter.battery_voltage().await;
         let events = self.adapter.drain_events();
-        self.request_in_flight = false;
+        drop(busy);
+        // ATRV is an adapter-local measurement and says nothing about ECU reachability.
         self.apply_adapter_events(&events);
-        if result.is_ok() {
-            self.mark_connection_active_if_recovered();
-        }
         result
     }
 
@@ -1075,21 +1116,12 @@ impl<A: Adapter> Session<A> {
         if self.request_in_flight {
             return Err(Obd2Error::AdapterBusy);
         }
-        self.request_in_flight = true;
         let routed = RoutedRequest {
             service_id: service,
             data: data.to_vec(),
             target: PhysicalTarget::Addressed(address),
         };
-        self.record_visible_target(&routed.target);
-        let result = self.adapter.routed_request(&routed).await;
-        let events = self.adapter.drain_events();
-        self.request_in_flight = false;
-        self.apply_adapter_events(&events);
-        if result.is_ok() {
-            self.mark_connection_active_if_recovered();
-        }
-        result
+        self.exchange(&routed).await
     }
 
     async fn ensure_initialized(&mut self) -> Result<(), Obd2Error> {
@@ -1182,22 +1214,27 @@ impl<A: Adapter> Session<A> {
         if self.request_in_flight {
             return Err(Obd2Error::AdapterBusy);
         }
-        self.request_in_flight = true;
-        let routed = match self.resolve_request(req) {
-            Ok(routed) => routed,
-            Err(err) => {
-                self.request_in_flight = false;
-                return Err(err);
-            }
-        };
-        self.record_visible_target(&routed.target);
-        let result = self.adapter.routed_request(&routed).await;
+        let routed = self.resolve_request(req)?;
+        self.exchange(&routed).await
+    }
+
+    async fn exchange(&mut self, routed: &RoutedRequest) -> Result<Vec<u8>, Obd2Error> {
+        let busy = BusyGuard::enter(&mut self.request_in_flight);
+        let result = self.adapter.routed_request(routed).await;
+        drop(busy);
         let events = self.adapter.drain_events();
-        self.request_in_flight = false;
-        self.apply_adapter_events(&events);
+        if result.is_ok() && matches!(routed.target, PhysicalTarget::Addressed(_)) {
+            self.record_visible_target(&routed.target);
+            if events.is_empty() {
+                self.refresh_discovery_profile();
+            }
+        }
         if result.is_ok() {
             self.mark_connection_active_if_recovered();
+        } else if result.as_ref().is_err_and(Obd2Error::is_connection_loss) {
+            self.connection_state = ConnectionState::Disconnected;
         }
+        self.apply_adapter_events(&events);
         result
     }
 
@@ -1279,7 +1316,7 @@ impl<A: Adapter> Session<A> {
                 _ => {}
             }
         }
-        if self.initialized {
+        if self.initialized && !events.is_empty() {
             self.refresh_discovery_profile();
         }
     }

@@ -134,7 +134,7 @@ pub struct VinMatcher {
 impl VinMatcher {
     /// Check if this matcher matches a given VIN.
     pub fn matches(&self, vin: &str) -> bool {
-        if vin.len() < 17 {
+        if !vin.is_ascii() || vin.len() < 17 {
             return false;
         }
         let chars: Vec<char> = vin.chars().collect();

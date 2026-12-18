@@ -63,11 +63,19 @@ pub fn decode_year_candidates(vin: &str) -> (Option<i32>, Option<i32>) {
     }
 }
 
+/// Validate the 17-character vehicle identifier before matching a specification.
+pub fn validate_vin_charset(vin: &str) -> bool {
+    vin.len() == 17
+        && vin
+            .bytes()
+            .all(|byte| matches!(byte,b'A'..=b'H' | b'J'..=b'N' | b'P' | b'R'..=b'Z' | b'0'..=b'9'))
+}
+
 /// Decode manufacturer from the World Manufacturer Identifier (first 3 chars).
 pub fn decode_manufacturer(wmi: &str) -> Option<&'static str> {
     // Match specific 3-char WMIs first, then 2-char prefixes
     let wmi_upper = wmi.to_uppercase();
-    let wmi3 = if wmi_upper.len() >= 3 {
+    let wmi3 = if wmi_upper.is_ascii() && wmi_upper.len() >= 3 {
         &wmi_upper[..3]
     } else {
         return None;
@@ -138,7 +146,7 @@ pub fn decode_manufacturer(wmi: &str) -> Option<&'static str> {
 
 /// Detect vehicle class/type from VIN patterns.
 pub fn detect_truck_class(vin: &str) -> Option<&'static str> {
-    if vin.len() < 17 {
+    if !vin.is_ascii() || vin.len() < 17 {
         return None;
     }
     let wmi = &vin[..3].to_uppercase();
@@ -169,7 +177,7 @@ pub fn detect_truck_class(vin: &str) -> Option<&'static str> {
 /// Decode all available information from a VIN.
 pub fn decode(vin: &str) -> DecodedVin {
     let (year, year_alt) = decode_year_candidates(vin);
-    let manufacturer = if vin.len() >= 17 {
+    let manufacturer = if vin.is_ascii() && vin.len() >= 17 {
         decode_manufacturer(&vin[..3]).map(String::from)
     } else {
         None

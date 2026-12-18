@@ -63,11 +63,58 @@ pub fn find_enhanced_pid_from_spec<'a>(
     find_enhanced_pid(spec, did, module)
 }
 
+/// The service echo is removed by the adapter. Some ECUs also echo
+/// the optional selector. A full-width measurement takes precedence.
+pub fn measurement<'a>(
+    pid: &EnhancedPid,
+    data: &'a [u8],
+) -> Result<&'a [u8], crate::error::Obd2Error> {
+    use crate::protocol::enhanced::Formula;
+    let minimum = match pid.formula {
+        Formula::TwoByte { .. } | Formula::Centered { .. } => 2,
+        _ => 1,
+    };
+    let width = usize::from(pid.bytes).max(minimum);
+    let data = match pid.command_suffix.as_deref() {
+        Some(suffix) if data.len() == width + suffix.len() => {
+            data.strip_prefix(suffix).unwrap_or(data)
+        }
+        _ => data,
+    };
+    if data.len() < width {
+        return Err(crate::error::Obd2Error::ParseError(format!(
+            "DID {:04X} requires {width} bytes, vehicle returned {}",
+            pid.did,
+            data.len()
+        )));
+    }
+    Ok(data)
+}
+
+// Reading carries a static unit. Keep the built-in vocabulary without leaking
+// strings supplied by a dynamically loaded vehicle specification.
+pub fn unit(pid: &EnhancedPid) -> &'static str {
+    [
+        "%", "V", "gear", "mm3", "°C", "°F", "deg F", "kPa", "kPa abs", "psi", "ms", "RPM", "km/h",
+        "g/s", "Nm",
+    ]
+    .into_iter()
+    .find(|&unit| unit == pid.unit)
+    .unwrap_or("")
+}
+
 /// Decode raw bytes using the formula from an EnhancedPid definition.
 fn decode_with_formula(epid: &EnhancedPid, data: &[u8]) -> Value {
     use crate::protocol::enhanced::Formula;
 
-    if data.is_empty() {
+    if data.is_empty()
+        || data.len() < usize::from(epid.bytes)
+        || (data.len() < 2
+            && matches!(
+                epid.formula,
+                Formula::TwoByte { .. } | Formula::Centered { .. }
+            ))
+    {
         return Value::Raw(data.to_vec());
     }
 

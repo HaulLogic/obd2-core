@@ -47,7 +47,11 @@ pub fn decode_elm_response_payloads_for_command(
     let mut payloads = Vec::new();
     let mut current = Vec::new();
 
-    for raw_line in response.split(['\r', '\n']) {
+    let mut lines = response
+        .split(['\r', '\n'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    while let Some(raw_line) = lines.next() {
         let line = raw_line.trim().trim_end_matches('>');
         if line.is_empty() || line == "SEARCHING..." {
             continue;
@@ -56,24 +60,38 @@ pub fn decode_elm_response_payloads_for_command(
             continue;
         }
 
-        let tokens: Vec<&str> = line.split_whitespace().collect();
-        if tokens.is_empty() {
-            continue;
-        }
-
         if matched_expected && expected_prefix.is_some() && is_status_noise_line(line) {
             continue;
         }
 
-        let decoded = decode_line(line, family, skip_bytes, expected_prefix.as_deref())?;
+        let decoded = if family == BusFamily::Can
+            && line.len() == 3
+            && line.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            // CAF1, headers off: a three-digit byte count followed by 0:, 1:, ...
+            let len = usize::from_str_radix(line, 16)
+                .map_err(|_| Obd2Error::ParseError("invalid CAN length".into()))?;
+            numbered_can_reply(len, &mut lines)?
+        } else {
+            decode_line(line, family, skip_bytes, expected_prefix.as_deref())?
+        };
 
         if let Some(prefix) = &expected_prefix {
             if decoded.starts_with(prefix) {
                 if matched_expected && !current.is_empty() {
                     payloads.push(std::mem::take(&mut current));
                 }
-                current.extend_from_slice(&decoded[prefix.len()..]);
+                if prefix == &[0x44] && decoded.len() == 1 {
+                    // A Mode 04 acknowledgement has no data bytes.
+                    payloads.push(Vec::new());
+                } else {
+                    current.extend_from_slice(&decoded[prefix.len()..]);
+                }
                 matched_expected = true;
+            } else if decoded.first() == Some(&0x7F) {
+                return Err(Obd2Error::ParseError(
+                    "vehicle returned a negative service response".into(),
+                ));
             } else if matched_expected {
                 current.extend(decoded);
             }
@@ -94,6 +112,39 @@ pub fn decode_elm_response_payloads_for_command(
     }
 
     Ok(payloads)
+}
+
+fn numbered_can_reply<'a>(
+    len: usize,
+    lines: &mut impl Iterator<Item = &'a str>,
+) -> Result<Vec<u8>, Obd2Error> {
+    let mut bytes = Vec::with_capacity(len);
+    let mut seq = 0;
+    while bytes.len() < len {
+        let line = lines.next().ok_or_else(|| {
+            Obd2Error::ParseError(format!(
+                "incomplete CAN response: {} of {len} bytes",
+                bytes.len()
+            ))
+        })?;
+        let (label, data) = line.trim_end_matches('>').split_once(':').ok_or_else(|| {
+            Obd2Error::ParseError("CAN continuation is missing its sequence number".into())
+        })?;
+        if label.len() != 1 || usize::from_str_radix(label, 16).ok() != Some(seq % 16) {
+            return Err(Obd2Error::ParseError(format!(
+                "out-of-order CAN response line {label}"
+            )));
+        }
+        let chunk = parse_compact_hex(data)?;
+        if chunk.is_empty() || bytes.len() + chunk.len() > len {
+            return Err(Obd2Error::ParseError(format!(
+                "CAN response length disagrees with declared {len} bytes"
+            )));
+        }
+        bytes.extend(chunk);
+        seq += 1;
+    }
+    Ok(bytes)
 }
 
 fn expected_response_prefix(command: &str, skip_bytes: usize) -> Option<Vec<u8>> {
