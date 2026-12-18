@@ -20,4 +20,7 @@ The 2006 MINI Cooper S R53 is recognized offline in core and the dashboard.
 - OBD-PLAN-002 — Shared R53 identification and dashboard integration — coded (502df00)
 
 ## Closure
-None.
+- Review: gpt-6.3-astra, 2026-12-17. Ready to merge with fixes.
+- Local evidence: docs/evidence/mini-review.md (untracked)
+- Remediation: obd2-dash 3ea0522 addressed legacy cache display, recovered VINs, stale alerts, exact limits and the manual in one round.
+- Remaining findings: None open. Native GUI reconnect and PID recovery, physical vehicle behavior and owner acceptance remain pending. The core revision 502df00 must be published before a fresh remote dashboard build.
