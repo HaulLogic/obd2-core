@@ -28,4 +28,4 @@ None yet.
 
 | ID | Title | Status | Summary |
 | --- | --- | --- | --- |
-| [OBD-EFF-001](efforts/eff-001-decoding.md) | Shared vehicle decoding | building | Deliver shared decoding across both repositories. |
+| [OBD-EFF-001](efforts/eff-001-decoding.md) | Shared vehicle decoding | closing | Deliver shared decoding across both repositories. |

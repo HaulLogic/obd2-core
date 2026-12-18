@@ -45,10 +45,10 @@ Preserve the Session boundary, git revision pin, existing tests and probe gates.
 **Governing:** OBD-SPEC-001 Interfaces, OBD-REQ-001 AC-1.
 **Verification:** Existing commands in AGENTS.md and consumer UAT.
 
-- [ ] Check multiple replies, empty acknowledgement, selector-bearing and short payloads against current decoder paths.
-- [ ] Move shared transformations into core and validate before converting.
-- [ ] Build the locked workspace, run existing tests and scan for VINs.
-- [ ] Commit core locally and use that revision in dash.
+- [x] Check multiple replies, empty acknowledgement, selector-bearing and short payloads against current decoder paths.
+- [x] Move shared transformations into core and validate before converting.
+- [x] Build the locked workspace, run existing tests and scan for VINs.
+- [x] Commit core locally and use that revision in dash.
 
 ### Task 2: Dashboard consumers
 **Files:**
@@ -61,10 +61,10 @@ Preserve the Session boundary, git revision pin, existing tests and probe gates.
 **Governing:** OBD-SPEC-001 Error Behavior, OBD-REQ-001 AC-1 and AC-2.
 **Verification:** Existing commands in AGENTS.md and consumer UAT.
 
-- [ ] Follow successful, unavailable and failed fault reads to each view.
-- [ ] Delegate decoding, preserve partial results and associate frames only with the reported fault.
-- [ ] Check the locked build, existing suites and mock TUI. Record any pending hardware verification.
-- [ ] Commit dashboard changes locally.
+- [x] Follow successful, unavailable and failed fault reads to each view.
+- [x] Delegate decoding, preserve partial results and associate frames only with the reported fault.
+- [x] Check the locked build, existing suites and mock TUI. Record any pending hardware verification.
+- [x] Commit dashboard changes locally.
 
 ## Dependencies and Risks
 - Dependency: Task 2 needs the local core commit before the git pin can advance.
@@ -81,7 +81,7 @@ Preserve the Session boundary, git revision pin, existing tests and probe gates.
 Preserve project checks and exercise the mock TUI under AGENTS.md. Jared accepts UAT.
 
 ## Completion Evidence
-None.
+Task 1 at obd2-core 4dddf90 passed the locked build, 452 workspace tests and VIN scan. Task 2 at obd2-dash ba4fae6 passed the locked build, GUI build and nine browser checks. The mock TUI displayed a waiting state followed by three empty fault responses and a confirmed empty result. The macOS serial backend rejected the emulator PTY before initialization. Vehicle and interrupted-scan acceptance remain pending.
 
 ## Open Questions
 None.
