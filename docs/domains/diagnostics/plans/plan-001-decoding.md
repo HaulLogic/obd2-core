@@ -81,7 +81,9 @@ Preserve the Session boundary, git revision pin, existing tests and probe gates.
 Preserve project checks and exercise the mock TUI under AGENTS.md. Jared accepts UAT.
 
 ## Completion Evidence
-Task 1 at obd2-core 4dddf90 passed the locked build, 452 workspace tests and VIN scan. Task 2 at obd2-dash ba4fae6 passed the locked build, GUI build and nine browser checks. The mock TUI displayed a waiting state followed by three empty fault responses and a confirmed empty result. The macOS serial backend rejected the emulator PTY before initialization. Vehicle and interrupted-scan acceptance remain pending.
+Task 1 at obd2-core 4dddf90 passed the locked build, 452 workspace tests and VIN scan. Task 2 at obd2-dash ba4fae6 passed the locked build, GUI build and nine browser checks. The mock TUI displayed a waiting state followed by three empty fault responses and a confirmed empty result. On macOS the emulator option used a fixed baud rate and the pseudo-terminal rejected that operation. The ordinary serial option with `--baud 0` opened the same emulator. The TUI identified the Malibu, retained P0171 and P0420 from Mode 03, and displayed an incomplete scan when Modes 07 and 0A returned NO DATA. Native HaulLogic Core and Desktop checks used a local Cargo override. Physical vehicle and GUI interruption acceptance remain pending.
+
+After remediation at core 65330c2 and dash d1ab2d1, the same checks passed, including 387 dashboard workspace tests with one ignored, 311 HaulLogic Core tests with one ignored, and 72 Desktop tests. Mixed responder and partial rescan observations are in the local verification evidence.
 
 ## Open Questions
 None.
