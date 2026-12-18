@@ -22,7 +22,7 @@ Execute with superpowers-core:executing-plans. Verify 0101, 0103, 0113, 0114, 01
 - OBD-REQ-002 FR-2 and AC-2, the shared decoding boundary and the scan modes design §§9–10.
 - Jared, 2026-12-18, “GO” on oxygen sensor decoding, typed verification and display, labels and units and a live R53 rescan.
 
-## Global Constraints
+### Global Constraints
 Hybrid verification per both AGENTS.md files. Keep serial requests session-owned and VINs local. No new tests.
 
 ## Steps
